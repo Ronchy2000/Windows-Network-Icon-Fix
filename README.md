@@ -2,30 +2,38 @@
 
 想让电脑保持联网，同时让任务栏显示灰色地球或“无 Internet”？这个工具可以调整 Windows 对联网状态的判断。浏览器通常仍能上网，部分依赖系统判断的应用可能会显示离线。
 
-**[点击这里下载 v2.1.0 离线图标版](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/tag/fake-offline-icon-v2.1.0)**
+**[下载离线图标版 ZIP · v2.1.1](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/download/fake-offline-icon-v2.1.1/Windows-Fake-Offline-Icon-v2.1.1.zip)**　[打开 GitHub 下载页](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/tag/fake-offline-icon-v2.1.1)
 
-> 如果你是要**修复错误的灰色地球图标**，请下载[正常联网图标修复版](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/tag/v2.1.0)。
+如果你要修复误报的灰色地球，请用[联网图标修复版](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/tag/v2.1.1)。
 
-**从旧版升级**　如果旧版离线模式仍在使用，请保留旧版的 `backups` 文件夹，在原文件夹中以管理员身份运行 `恢复正常联网图标.bat`，重启后再使用新版。
+> [!IMPORTANT]
+> **先解压 ZIP，再右键脚本 → 以管理员身份运行 → 是。**
+>
+> 不要在压缩包内运行。Windows 可能隐藏文件名末尾的 `.bat` 和 `.txt`，例如 `latest.txt` 可能显示为 `latest`。
 
-## 下载与使用
+> [!WARNING]
+> **旧版离线模式仍在使用？请使用旧版恢复脚本还原。** 首次使用可跳过这一步。
+>
+> 1. 回到当初启用离线模式的**旧版文件夹**，确认 `backups` 里还有 `latest.txt`。找不到时请先找回原备份，切勿直接在新解压的空目录运行旧版恢复脚本。
+> 2. 返回上一层，右键旧版的 **`恢复正常联网图标.bat`**，选择 **“以管理员身份运行”**，在系统提示中点 **“是”**。
+> 3. 看到恢复成功后，关闭窗口并**重启电脑**，再使用新版。
+>
+> 只丢了脚本、备份还在？[下载恢复脚本补包](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/download/fake-offline-icon-v2.1.1/Restore-Only-v2.1.1.zip)，解压后将 `恢复正常联网图标.bat` 复制到旧版原文件夹，与 `backups` 并排，再按上面的步骤运行。补包兼容旧版备份。
 
-### 启用离线图标模式
+[查看 v2.0.0 原版下载页](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/tag/fake-offline-icon-v2.0.0)
 
-1. 点击上方下载链接，在页面下方的 **Assets（附件）** 中下载 **`Windows-Fake-Offline-Icon-v2.1.0.zip`**。
-2. 右键 ZIP，选择 **“全部解压缩”**，打开解压后的文件夹，将两个 BAT 保留在一起。
-3. 右键 `显示灰色地球图标.bat`，选择 **“以管理员身份运行”**，在系统提示中选择“是”。
-4. 等待提示完成后，选择 Windows 菜单中的 **“重启”**，连接网络后查看任务栏图标，并用浏览器打开网页。
-5. 想确认 Windows 的判断时，在同一文件夹按第 3 步再次运行。配置未变时，工具只检查联网状态。
+## 启用离线图标
 
-请下载指定的 ZIP，`Source code` 是源码包。运行前先解压文件，并将文件夹放在可以保存文件的位置。
+1. 点击上方下载链接，或在下载页的 **Assets（附件）** 中选择 **`Windows-Fake-Offline-Icon-v2.1.1.zip`**。右键 ZIP，选择 **“全部解压缩”**，打开解压后的文件夹。
+2. 右键 **`显示灰色地球图标.bat`**，选择 **“以管理员身份运行”**，再点 **“是”**。
+3. 看到 **【已完成】** 后，按回车键关闭窗口并重启电脑。联网后查看图标，再打开网页确认能正常上网。
+4. **保留整个文件夹**，包括自动生成的 `backups`。再次运行同一脚本时，若配置未变，窗口会显示 Windows 当前判断的联网状态。
 
-### 恢复正常联网图标
+运行时可以看到管理员权限检查、备份位置和操作结果。**窗口会等待你按回车键关闭**。看到 **【请注意】** 或 **【未完成】** 时，请先阅读上方原因和下一步提示。
 
-1. 在原文件夹中，右键 `恢复正常联网图标.bat`，选择 **“以管理员身份运行”**。
-2. 等待提示完成后，重启 Windows，系统将重新判断网络状态。
+## 如何恢复正常联网图标
 
-首次启用时，工具会在脚本旁创建 `backups` 文件夹，保存原始配置。请将它与两个脚本一起保留，以便恢复时使用。重复启用会继续使用原始备份。
+在启用时的文件夹里，右键 **`恢复正常联网图标.bat`**，选择 **“以管理员身份运行”**，再点 **“是”**。看到 **“已恢复并校验原始配置”** 后，按回车键关闭窗口并重启电脑。
 
 ## 功能特性
 
