@@ -2,7 +2,14 @@
 function Wait-ForLauncherPrompt {
     param([Diagnostics.ProcessStartInfo]$StartInfo, [int]$ExpectedCode)
     $StartInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
-    $process = [Diagnostics.Process]::Start($StartInfo)
+    # Windows PowerShell may pre-fill the input pipe with an encoding preamble.
+    $previousEncoding = [Console]::InputEncoding
+    try {
+        [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+        $process = [Diagnostics.Process]::Start($StartInfo)
+    } finally {
+        [Console]::InputEncoding = $previousEncoding
+    }
     try {
         $stderr = $process.StandardError.ReadToEndAsync()
         $lines = [Collections.Generic.List[string]]::new()
@@ -17,8 +24,8 @@ function Wait-ForLauncherPrompt {
             $lines.Add($line)
             if ($line -match 'Press Enter') { break }
         }
-        if ($process.WaitForExit(350)) { throw 'The launcher closed before receiving a key' }
-        $process.StandardInput.WriteLine('x')
+        if ($process.WaitForExit(350)) { throw ('Launcher exited before Enter. Output: ' + ($lines -join ' ') + $stderr.Result) }
+        $process.StandardInput.WriteLine('')
         $process.StandardInput.Close()
         if (-not $process.WaitForExit(10000)) { throw 'The launcher did not close after a key press' }
         $text = ($lines -join [Environment]::NewLine) + $stderr.Result
