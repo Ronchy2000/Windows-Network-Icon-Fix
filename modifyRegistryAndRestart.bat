@@ -41,8 +41,8 @@ echo "%NCSI_FIX_LOG_DIR%"
 
 :finish
 echo ============================================================
-echo 请先阅读上方结果，按任意键关闭窗口。 Press any key to close.
-pause >nul
+echo 请先阅读上方结果，按回车键关闭窗口。 Press Enter to close.
+set /p "NCSI_CLOSE=" >nul
 exit /b %NCSI_FIX_EXIT%
 
 :__NCSI_POWERSHELL__

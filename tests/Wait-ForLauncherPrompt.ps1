@@ -15,7 +15,7 @@ function Wait-ForLauncherPrompt {
             $line = $read.Result
             if ($null -eq $line) { throw ('Launcher exited without a prompt: ' + ($lines -join ' ') + $stderr.Result) }
             $lines.Add($line)
-            if ($line -match 'Press any key') { break }
+            if ($line -match 'Press Enter') { break }
         }
         if ($process.WaitForExit(350)) { throw 'The launcher closed before receiving a key' }
         $process.StandardInput.WriteLine('x')
@@ -23,7 +23,7 @@ function Wait-ForLauncherPrompt {
         if (-not $process.WaitForExit(10000)) { throw 'The launcher did not close after a key press' }
         $text = ($lines -join [Environment]::NewLine) + $stderr.Result
         Assert-True ($process.ExitCode -eq $ExpectedCode) ('Launcher exit code mismatch: ' + $text)
-        Assert-True ($text.Contains('以管理员身份运行') -and $text.Contains('按任意键关闭窗口')) ('Missing Chinese instructions: ' + $text)
+        Assert-True ($text.Contains('以管理员身份运行') -and $text.Contains('按回车键关闭窗口')) ('Missing Chinese instructions: ' + $text)
         $label = switch ($ExpectedCode) { 0 { '【已完成】' } 2 { '【请注意】' } default { '【未完成】' } }
         Assert-True ($text.Contains($label)) ('Wrong result label: ' + $text)
         return $text
