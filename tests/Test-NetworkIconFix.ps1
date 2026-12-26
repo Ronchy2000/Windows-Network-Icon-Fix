@@ -54,6 +54,7 @@ function Assert-True($Condition, [string]$Message) {
 function Write-Status([string]$Message) { $script:Messages.Add($Message) }
 function Test-IsAdministrator { return $script:IsAdmin }
 function Write-NetworkDiagnostics {}
+function Test-IPv6Route { return $script:HasIPv6 }
 function Open-NcsiKey([string]$SubKey, [bool]$Writable = $false) {
     if ($SubKey.StartsWith('SOFTWARE\')) { return $script:Policy }
     return $script:Key
@@ -71,6 +72,11 @@ function Invoke-WebRequest {
     $mode = $script:LegacyResponse
     $content = 'Microsoft NCSI'
     if ($Uri -like '*msftconnecttest.com*') { $mode = $script:ModernResponse; $content = 'Microsoft Connect Test' }
+    if ($Uri -like 'http://ipv6.*') {
+        if ($Uri -like '*msftconnecttest.com*') { $mode = $script:ModernV6Response }
+        else { $mode = $script:LegacyV6Response }
+    }
+    if ($mode -eq 'bytes') { $content = [Text.Encoding]::UTF8.GetBytes($content) }
     if ($mode -eq 'error') { throw 'Simulated timeout, DNS failure or HTTP redirect' }
     if ($mode -eq 'mismatch') { $content = '<html>Sign in</html>' }
     if ($mode -eq 'wrongcase') { $content = $content.ToLowerInvariant() }
@@ -88,6 +94,9 @@ function Reset-Scenario {
         ActiveWebProbeHost = [Microsoft.Win32.RegistryValueKind]::String
         ActiveWebProbeContent = [Microsoft.Win32.RegistryValueKind]::ExpandString
     }
+    $script:HasIPv6 = $true
+    $script:LegacyV6Response = 'ok'
+    $script:ModernV6Response = 'ok'
     $script:LegacyResponse = 'ok'
     $script:ModernResponse = 'ok'
     $script:BackupFails = $false
@@ -134,31 +143,55 @@ try {
 
     foreach ($mode in @('error', 'mismatch', 'wrongcase', 'newline')) {
         Reset-Scenario
+        $script:LegacyV6Response = $mode
+        $script:ModernV6Response = $mode
         $script:LegacyResponse = $mode
         $script:ModernResponse = $mode
         Assert-True ((Invoke-NcsiFix) -eq 2) ('Invalid probes must block changes: ' + $mode)
         Assert-NoWrites
-        Assert-True ($script:ProbeCount -eq 2) 'Both candidates must be tried'
+        Assert-True ($script:ProbeCount -eq 4) 'Both families and candidates must be tried'
         Assert-True $script:Key.Disposed 'Registry handle must be closed'
     }
     Write-Host 'PASS: unreachable, redirected, captive-portal and inexact probe responses'
 
     Reset-Scenario
-    Assert-True ((Invoke-NcsiFix) -eq 0) 'Legacy probe success must write values'
+    $script:ModernResponse = 'bytes'
+    Assert-True ((Invoke-NcsiFix) -eq 0) 'Modern probe success must write values'
     Assert-True ($script:BackupCount -eq 1 -and $script:Key.SetCount -eq 7) 'Must back up once and verify seven values'
-    Assert-True ($script:Key.Values.ActiveWebProbeHost -eq 'www.msftncsi.com') 'Legacy host must match the probe'
-    Assert-True ($script:Key.Values.ActiveWebProbeHostV6 -eq 'ipv6.msftncsi.com') 'IPv6 host must use the same candidate'
+    Assert-True ($script:Key.Values.ActiveWebProbeHost -eq 'www.msftconnecttest.com') 'Default host must be preferred'
+    Assert-True ($script:Key.Values.ActiveWebProbeHostV6 -eq 'ipv6.msftconnecttest.com') 'IPv6 host must be tested separately'
     Assert-True ($script:Key.Kinds.EnableActiveProbing -eq [Microsoft.Win32.RegistryValueKind]::DWord) 'Probing flag must be DWORD'
     Assert-True $script:Key.Disposed 'Success must close the registry handle'
-    Write-Host 'PASS: successful backup, write and readback'
+    Write-Host 'PASS: modern endpoints, binary responses and verified writes'
 
     Reset-Scenario
+    $script:ModernResponse = 'error'
+    Assert-True ((Invoke-NcsiFix) -eq 0) 'Legacy endpoint must be used when modern fails'
+    Assert-True ($script:Key.Values.ActiveWebProbeHost -eq 'www.msftncsi.com') 'Fallback host mismatch'
+    Assert-True ($script:Key.Values.ActiveWebProbePath -eq 'ncsi.txt') 'Fallback path mismatch'
+    Assert-True ($script:Key.Values.ActiveWebProbeContentV6 -eq 'Microsoft Connect Test') 'IPv6 content must match IPv6 probe'
+    Write-Host 'PASS: independent legacy fallback'
+
+    Reset-Scenario
+    $script:HasIPv6 = $false
+    $script:Key.Values.ActiveWebProbeHostV6 = 'custom-v6.example'
+    Assert-True ((Invoke-NcsiFix) -eq 0) 'IPv4-only repair'
+    Assert-True ($script:Key.Values.ActiveWebProbeHostV6 -eq 'custom-v6.example' -and $script:ProbeCount -eq 1 -and $script:Key.SetCount -eq 4) 'Preserve untested IPv6 configuration'
+    Reset-Scenario
+    $script:HasIPv6 = $false
+    $script:ModernResponse = 'error'
     $script:LegacyResponse = 'error'
-    Assert-True ((Invoke-NcsiFix) -eq 0) 'Modern endpoint must be used when legacy fails'
-    Assert-True ($script:Key.Values.ActiveWebProbeHost -eq 'www.msftconnecttest.com') 'Fallback host mismatch'
-    Assert-True ($script:Key.Values.ActiveWebProbePath -eq 'connecttest.txt') 'Fallback path mismatch'
-    Assert-True ($script:Key.Values.ActiveWebProbeContentV6 -eq 'Microsoft Connect Test') 'Fallback content mismatch'
-    Write-Host 'PASS: modern endpoint fallback'
+    $script:ModernV6Response = 'mismatch'
+    Assert-True ((Invoke-NcsiFix) -eq 0) 'IPv6-only success, even if route detection fails'
+    Assert-True ($script:Key.Values.ActiveWebProbeHost -eq 'original.example' -and $script:Key.Values.ActiveWebProbeHostV6 -eq 'ipv6.msftncsi.com' -and $script:Key.SetCount -eq 4) 'Preserve unreachable IPv4 and repair IPv6'
+    Write-Host 'PASS: single-stack preservation and IPv6 fallback'
+
+    Reset-Scenario
+    $script:Key.Values.ActiveDnsProbeHostV6 = 'ncsi-offline.invalid'
+    Assert-True ((Invoke-NcsiFix) -eq 2) 'Do not partially undo intentional offline mode'
+    Assert-NoWrites
+    Assert-True ($script:ProbeCount -eq 0) 'Detect offline mode before probing'
+    Write-Host 'PASS: intentional offline mode detected'
 
     Reset-Scenario
     $script:BackupFails = $true
