@@ -329,7 +329,7 @@ try {
                 $replacement = "Write-Status 'mode launcher smoke test'; `$global:NcsiFixExitCode = $code"
                 $testSource = $modeSource.Replace('$global:NcsiFixExitCode = Invoke-IconMode -Mode $env:NCSI_ICON_MODE', $replacement)
                 $text = Invoke-TestLauncher $testBat $testSource $code
-                Assert-True ($text -match 'mode launcher smoke test' -and $text -match 'Press any key') ('Mode launcher output/pause missing: ' + $text)
+                Assert-True ($text -match 'mode launcher smoke test' -and $text -match 'Press Enter') ('Mode launcher output/pause missing: ' + $text)
             }
         }
         Write-Host 'PASS: real Windows enable/restore launchers with complex paths'
