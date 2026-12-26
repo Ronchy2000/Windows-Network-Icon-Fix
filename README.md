@@ -5,18 +5,29 @@
 
 用于解决电脑可以正常上网，但任务栏仍显示灰色地球或“无 Internet 访问权限”的问题。本工具通过调整 Windows 的联网检测配置，帮助系统正确识别网络状态。
 
-**[点击这里下载 v2.1.0 修复版](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/tag/v2.1.0)**
+**[下载修复版 ZIP · v2.1.1](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/download/v2.1.1/Windows-Network-Icon-Fix-v2.1.1.zip)**　[打开 GitHub 下载页](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/tag/v2.1.1)
 
-> 如果你希望**能上网，但故意显示灰色地球图标**，请下载[离线图标模式](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/tag/fake-offline-icon-v2.1.0)。
+想让能上网的电脑显示灰色地球？请使用[离线图标版](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/tag/fake-offline-icon-v2.1.1)。
 
-## 下载与使用
+> [!IMPORTANT]
+> **先解压 ZIP，再右键脚本 → 以管理员身份运行 → 是。**
+>
+> 不要在压缩包内运行。Windows 可能隐藏文件名末尾的 `.bat` 和 `.txt`，例如 `latest.txt` 可能显示为 `latest`。
 
-1. 点击上方下载链接，在页面下方的 **Assets（附件）** 中下载 **`Windows-Network-Icon-Fix-v2.1.0.zip`**。请跳过 `Source code` 源码包。
-2. 右键下载好的 ZIP，选择 **“全部解压缩”**，打开解压后的文件夹。
-3. 右键 `modifyRegistryAndRestart.bat`，选择 **“以管理员身份运行”**，在系统提示中选择“是”。
-4. 等待提示完成后，重启电脑或手动重新连接网络，再查看任务栏图标。
+> [!WARNING]
+> **如果仍在使用旧版离线模式，请使用旧版恢复脚本还原。**
+>
+> 回到旧版原文件夹，确认 `backups` 中有 `latest.txt`。在原文件夹右键 **`恢复正常联网图标.bat`**，选择 **“以管理员身份运行”**，恢复成功后重启。图标正常就无需再运行修复版。
+>
+> 如果脚本丢了但备份还在，可[下载恢复脚本补包](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/download/fake-offline-icon-v2.1.1/Restore-Only-v2.1.1.zip)，把里面的 BAT 复制到旧版原文件夹，与 `backups` 并排。请勿在没有备份的文件夹运行旧版恢复脚本。
 
-如果你仍在使用离线图标版，请先在原文件夹中以管理员身份运行 `恢复正常联网图标.bat` 并重启电脑。
+## 修复步骤
+
+1. 点击上方下载链接，或在下载页的 **Assets（附件）** 中选择 **`Windows-Network-Icon-Fix-v2.1.1.zip`**。右键 ZIP，选择 **“全部解压缩”**，打开解压后的文件夹。
+2. 右键 **`modifyRegistryAndRestart.bat`**，选择 **“以管理员身份运行”**，再点 **“是”**。
+3. 看到 **【已完成】** 后，记下备份位置，按回车键关闭窗口。重启电脑或重新连接网络，再看任务栏图标。
+
+运行时可以看到管理员权限检查、备份位置和操作结果。**窗口会等待你按回车键关闭**。看到 **【请注意】** 或 **【未完成】** 时，请先阅读上方原因和下一步提示。
 
 ## 功能特性
 
@@ -57,18 +68,25 @@ Windows 使用 NCSI（网络连接状态指示器）判断网络是否具备 Int
 
 For computers that can browse the Internet while Windows shows a gray globe or “No Internet”. This tool adjusts Windows connectivity detection settings to help the system recognize the connection correctly.
 
-**[Click here to download v2.1.0](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/tag/v2.1.0)**
+**[Download the repair ZIP · v2.1.1](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/download/v2.1.1/Windows-Network-Icon-Fix-v2.1.1.zip)** · [Release page](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/tag/v2.1.1)
 
-> To keep Internet access while intentionally showing an offline icon, download the [offline icon mode](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/tag/fake-offline-icon-v2.1.0).
+To stay connected while showing a gray globe, use [offline icon mode](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/tag/fake-offline-icon-v2.1.1).
+
+> [!IMPORTANT]
+> **Extract the ZIP first. Right-click the BAT file and choose Run as administrator.**
+
+> [!WARNING]
+> **If an earlier version of offline icon mode is active, use that version’s restore script first.**
+>
+> In the original folder, check that `backups` still contains `latest.txt`. Right-click `恢复正常联网图标.bat`, select **Run as administrator** and restart Windows after a successful restore. If the icon looks right, you’re done.
+>
+> If only the script is missing, [download the restore package](https://github.com/Ronchy2000/Windows-Network-Icon-Fix/releases/download/fake-offline-icon-v2.1.1/Restore-Only-v2.1.1.zip) and copy the BAT next to the original `backups` folder. Never run the old restore script without its backup.
 
 ## Download and use
 
-1. Open the download link above and find **Assets**. Download **`Windows-Network-Icon-Fix-v2.1.0.zip`**.
-2. Right-click the ZIP, choose **Extract All**, and open the extracted folder.
-3. Right-click `modifyRegistryAndRestart.bat`, choose **Run as administrator**, and allow the Windows prompt.
-4. Wait for completion, then restart Windows or reconnect the network and check the taskbar icon.
-
-If offline icon mode is still enabled, run `恢复正常联网图标.bat` as administrator from the original folder and restart Windows first.
+1. Download `Windows-Network-Icon-Fix-v2.1.1.zip`. Right-click the ZIP, choose **Extract All**, and open the extracted folder.
+2. Right-click **`modifyRegistryAndRestart.bat`**, choose **Run as administrator**, and click **Yes**.
+3. Read the result and save the backup location. Press **Enter** to close the window. After a successful repair, restart Windows or reconnect and check the taskbar icon.
 
 ## Features
 
