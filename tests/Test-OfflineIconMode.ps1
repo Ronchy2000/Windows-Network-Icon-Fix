@@ -1,4 +1,4 @@
-# No live NCSI changes. Windows additionally exercises the actual cmd.exe launchers.
+﻿# No live NCSI changes. Windows additionally exercises the actual cmd.exe launchers.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $enableName = ([string][char]0x663E + [char]0x793A + [char]0x7070 + [char]0x8272 + [char]0x5730 + [char]0x7403 + [char]0x56FE + [char]0x6807 + '.bat')
@@ -310,6 +310,7 @@ try {
     if ($env:OS -eq 'Windows_NT') {
         $folder = Join-Path $scratch ('space (&) ! ' + [char]0x6D4B + [char]0x8BD5)
         New-Item -ItemType Directory -Path $folder | Out-Null
+        . (Join-Path $PSScriptRoot 'Wait-ForLauncherPrompt.ps1')
         function Invoke-TestLauncher($testBat, $testSource, $code) {
             [IO.File]::WriteAllText($testBat, ($testSource -replace '\r?\n', "`r`n"), [Text.UTF8Encoding]::new($false))
             $start = [Diagnostics.ProcessStartInfo]::new()
@@ -320,19 +321,10 @@ try {
             $start.RedirectStandardOutput = $true
             $start.RedirectStandardError = $true
             $start.EnvironmentVariables['TEMP'] = $scratch
-            $process = [Diagnostics.Process]::Start($start)
-            $process.StandardInput.WriteLine('x')
-            $process.StandardInput.Close()
-            $stdout = $process.StandardOutput.ReadToEndAsync()
-            $stderr = $process.StandardError.ReadToEndAsync()
-            if (-not $process.WaitForExit(30000)) { $process.Kill(); throw 'Mode launcher timed out' }
-            $text = $stdout.Result + $stderr.Result
-            Assert-True ($process.ExitCode -eq $code) ('Mode launcher exit code mismatch: ' + $text)
-            $process.Dispose()
-            return $text
+            return Wait-ForLauncherPrompt $start $code
         }
         foreach ($modeSource in @($source, $restoreSource)) {
-            foreach ($code in @(0, 1)) {
+            foreach ($code in @(0, 1, 2)) {
                 $testBat = Join-Path $folder ('mode-' + [Guid]::NewGuid().ToString('N') + '.bat')
                 $replacement = "Write-Status 'mode launcher smoke test'; `$global:NcsiFixExitCode = $code"
                 $testSource = $modeSource.Replace('$global:NcsiFixExitCode = Invoke-IconMode -Mode $env:NCSI_ICON_MODE', $replacement)
@@ -362,7 +354,11 @@ try {
                 $testSource = $testSource.Replace('HKEY_LOCAL_MACHINE', 'HKEY_CURRENT_USER')
                 $testSource = $testSource.Replace('if (-not (Test-IsAdministrator))', 'if ($false)')
                 Assert-True ($testSource -notmatch '::LocalMachine|HKLM|HKEY_LOCAL_MACHINE') 'Test must never access machine configuration'
-                $null = Invoke-TestLauncher $testBat $testSource 0
+                $text = Invoke-TestLauncher $testBat $testSource 0
+                foreach ($step in 1..4) {
+                    Assert-True ($text.Contains("[$step/4]")) ('Missing step ' + $step + ' in ' + $text)
+                }
+                Assert-True ($text.Contains('管理员权限检查通过') -and $text.Contains('请重启 Windows')) 'Missing next steps'
                 $key = $hive.OpenSubKey($sandboxInternet)
                 $policyKey = $hive.OpenSubKey($sandboxPolicy)
                 try {
