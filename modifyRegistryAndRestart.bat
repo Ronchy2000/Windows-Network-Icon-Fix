@@ -2,37 +2,50 @@
 setlocal EnableExtensions DisableDelayedExpansion
 chcp 65001 >nul
 title Windows Network Icon Fix
+echo ============================================================
+echo   Windows 10/11 网络图标工具  v2.1.1
+echo   本次操作    修复灰色地球，恢复正常联网图标
+echo   运行方式    右键脚本，选择“以管理员身份运行”
+echo ============================================================
+echo.
 set "NCSI_FIX_SCRIPT=%~f0"
 set "NCSI_FIX_LOG_DIR=%TEMP%\Windows-Network-Icon-Fix"
 if not defined TEMP set "NCSI_FIX_LOG_DIR=%SystemRoot%\Temp\Windows-Network-Icon-Fix"
 if not exist "%NCSI_FIX_LOG_DIR%\" mkdir "%NCSI_FIX_LOG_DIR%"
 if not exist "%NCSI_FIX_LOG_DIR%\" goto log_failed
 set "NCSI_FIX_LOG=%NCSI_FIX_LOG_DIR%\diagnostic-%RANDOM%-%RANDOM%.log"
-> "%NCSI_FIX_LOG%" echo Windows Network Icon Fix 2.1.0
+> "%NCSI_FIX_LOG%" echo Windows Network Icon Fix 2.1.1
 if errorlevel 1 goto log_failed
-echo Log: "%NCSI_FIX_LOG%"
+echo 正在启动，请稍候...
 set "NCSI_FIX_POWERSHELL=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 if exist "%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe" set "NCSI_FIX_POWERSHELL=%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
 "%NCSI_FIX_POWERSHELL%" -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $source = [IO.File]::ReadAllText($env:NCSI_FIX_SCRIPT, [Text.Encoding]::UTF8); $marker = ':__NCSI_POWERSHELL__'; $offset = $source.LastIndexOf($marker); if ($offset -lt 0) { throw 'Embedded script not found.' }; & ([ScriptBlock]::Create($source.Substring($offset + $marker.Length))); exit $global:NcsiFixExitCode } catch { $message = '[ERROR] ' + $_.Exception.Message; Write-Host $message; Add-Content -LiteralPath $env:NCSI_FIX_LOG -Value $message -Encoding UTF8; exit 1 }" 2> "%NCSI_FIX_LOG%.stderr"
 set "NCSI_FIX_EXIT=%ERRORLEVEL%"
+if not exist "%NCSI_FIX_LOG%.stderr" goto result
+if not "%NCSI_FIX_EXIT%"=="0" type "%NCSI_FIX_LOG%.stderr"
 type "%NCSI_FIX_LOG%.stderr" >> "%NCSI_FIX_LOG%"
 del "%NCSI_FIX_LOG%.stderr" >nul 2>&1
+:result
 echo.
-if not "%NCSI_FIX_EXIT%"=="0" type "%NCSI_FIX_LOG%"
-echo Exit code: %NCSI_FIX_EXIT%
-echo Log: "%NCSI_FIX_LOG%"
-echo Press any key to close this window.
+echo ============================================================
+if "%NCSI_FIX_EXIT%"=="0" echo 【已完成】请按上方提示操作。
+if "%NCSI_FIX_EXIT%"=="2" echo 【请注意】请查看上方的原因和下一步操作。
+if not "%NCSI_FIX_EXIT%"=="0" if not "%NCSI_FIX_EXIT%"=="2" echo 【未完成】请保留上方提示。若未开始检查，请确认 Windows PowerShell 可用。
+echo 运行记录已保存到 "%NCSI_FIX_LOG%"
+goto finish
+
+:log_failed
+set "NCSI_FIX_EXIT=1"
+echo 【未完成】无法保存运行记录，尚未修改设置。请检查临时文件夹权限和磁盘空间。
+echo "%NCSI_FIX_LOG_DIR%"
+
+:finish
+echo ============================================================
+echo 请先阅读上方结果，按任意键关闭窗口。 Press any key to close.
 pause >nul
 exit /b %NCSI_FIX_EXIT%
 
-:log_failed
-echo [ERROR] Cannot create a log in "%NCSI_FIX_LOG_DIR%". Check TEMP permissions and disk space.
-echo Press any key to close this window.
-pause >nul
-exit /b 1
-
 :__NCSI_POWERSHELL__
-# The batch launcher above is ASCII; read this UTF-8 payload explicitly.
 # Keep Windows PowerShell 5.1 compatibility. Do not restart adapters automatically.
 function Write-Status {
     param([string]$Message)
@@ -196,11 +209,14 @@ function Set-VerifiedValues {
 function Invoke-NcsiFix {
     $key = $null
     try {
-        Write-Status ('Windows Network Icon Fix 2.1.0; OS={0}; PowerShell={1}' -f
+        Write-Status ('Windows Network Icon Fix 2.1.1; OS={0}; PowerShell={1}' -f
             [Environment]::OSVersion.Version, $PSVersionTable.PSVersion)
+        Write-Status '[1/4] 正在检查管理员权限...'
         if (-not (Test-IsAdministrator)) {
-            throw '当前没有管理员权限。请关闭窗口，右键 BAT，选择“以管理员身份运行”，并允许 UAC 提示。'
+            throw '没有管理员权限，尚未修改设置。请按键关闭窗口，右键刚才的脚本，选择“以管理员身份运行”，再点“是”。'
         }
+        Write-Status '[OK] 管理员权限检查通过。'
+        Write-Status '[2/4] 正在检查网络连接、系统策略和微软检测地址...'
         Write-NetworkDiagnostics
         $policy = Open-NcsiKey 'SOFTWARE\Policies\Microsoft\Windows\NetworkConnectivityStatusIndicator'
         if ($null -ne $policy) {
@@ -211,7 +227,7 @@ function Invoke-NcsiFix {
                 $policy.Dispose()
             }
             if ($noActiveProbe -eq 1) {
-                Write-Status '[BLOCKED] 策略 NoActiveProbe 禁用了主动检测。如曾启用离线图标模式，请先在原文件夹运行“恢复正常联网图标.bat”。否则请检查设备策略。'
+                Write-Status '[BLOCKED] 策略 NoActiveProbe 禁用了主动检测。旧版离线模式仍启用时，请使用旧版恢复脚本还原。请在旧版原文件夹中以管理员身份运行“恢复正常联网图标.bat”，然后重启。未使用过离线版请检查设备策略。'
                 return 2
             }
         }
@@ -223,7 +239,7 @@ function Invoke-NcsiFix {
 
         foreach ($name in @('ActiveWebProbeHost', 'ActiveWebProbeHostV6', 'ActiveDnsProbeHost', 'ActiveDnsProbeHostV6')) {
             if ($key.GetValue($name) -eq 'ncsi-offline.invalid') {
-                Write-Status '[BLOCKED] 检测到离线图标模式。请先在启用时的文件夹运行“恢复正常联网图标.bat”，再重启 Windows。'
+                Write-Status '[BLOCKED] 检测到离线图标模式。请在启用时的原文件夹中以管理员身份运行“恢复正常联网图标.bat”，再重启 Windows。'
                 return 2
             }
         }
@@ -244,9 +260,10 @@ function Invoke-NcsiFix {
 
         $backupName = 'NCSI-backup-{0}-{1}.reg' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), [Guid]::NewGuid().ToString('N')
         $backupPath = Join-Path $env:NCSI_FIX_LOG_DIR $backupName
+        Write-Status '[3/4] 正在备份原来的联网检测设置...'
         Export-NcsiBackup $subKey $backupPath
         Write-Status ('原始配置备份: ' + $backupPath)
-        Write-Status ('如需恢复，请在管理员终端执行: reg.exe import "{0}"' -f $backupPath)
+        Write-Status '请保存上面的 .reg 文件。如需还原，请双击该备份并按提示导入。'
         $values = [ordered]@{}
         if ($null -ne $selected) {
             $values.ActiveWebProbeContent = $selected.Content
@@ -259,9 +276,9 @@ function Invoke-NcsiFix {
             $values.ActiveWebProbePathV6 = $selectedV6.Path
         }
         $values.EnableActiveProbing = 1
+        Write-Status '[4/4] 正在更新联网检测设置并逐项核对...'
         Set-VerifiedValues $key $values
-        Write-Status '[OK] 注册表修改并校验成功。请重启计算机，或手动重新连接网络后观察图标。'
-        Write-Status '[INFO] 本次探测使用当前用户的网络环境；系统服务的代理/IPv6 路径可能不同，写入成功不代表图标已恢复。'
+        Write-Status '[OK] 联网检测设置已更新并核对。请重启电脑或重新连接网络，再查看任务栏图标。'
         return 0
     } catch {
         Write-Status ('[ERROR] ' + $_.Exception.Message)

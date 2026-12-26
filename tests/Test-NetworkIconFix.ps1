@@ -1,4 +1,4 @@
-# Runs on Windows PowerShell 5.1 and PowerShell 7. No Pester or live registry writes.
+﻿# Runs on Windows PowerShell 5.1 and PowerShell 7. No Pester or live registry writes.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $source = [IO.File]::ReadAllText((Join-Path $root 'modifyRegistryAndRestart.bat'), [Text.Encoding]::UTF8)
@@ -225,14 +225,19 @@ try {
     Write-Host 'PASS: persistent logger'
 
     if ($env:OS -eq 'Windows_NT') {
+        . (Join-Path $PSScriptRoot 'Wait-ForLauncherPrompt.ps1')
         # Exercise the real cmd.exe launcher without touching HKLM or the network.
         # Cover spaces, cmd metacharacters and Unicode in the downloaded file path.
         $folder = Join-Path $scratch ('space (&) ! ' + [char]0x6D4B + [char]0x8BD5)
         New-Item -ItemType Directory -Path $folder | Out-Null
-        foreach ($expectedCode in @(0, 2)) {
+        foreach ($expectedCode in @(0, 1, 2)) {
             $testBat = Join-Path $folder ('launcher-' + $expectedCode + '.bat')
             $replacement = "Write-Status 'launcher smoke test'; `$global:NcsiFixExitCode = $expectedCode"
             $testSource = $source.Replace('$global:NcsiFixExitCode = Invoke-NcsiFix', $replacement)
+            if ($expectedCode -eq 1) {
+                $testSource = $source.Replace('function Test-IsAdministrator {', 'function Test-IsAdministrator { return $false;')
+                Assert-True ($testSource -cne $source) 'Elevation simulation missing'
+            }
             [IO.File]::WriteAllText($testBat, ($testSource -replace '\r?\n', "`r`n"), [Text.UTF8Encoding]::new($false))
             $start = [Diagnostics.ProcessStartInfo]::new()
             $start.FileName = $env:ComSpec
@@ -242,17 +247,18 @@ try {
             $start.RedirectStandardOutput = $true
             $start.RedirectStandardError = $true
             $start.EnvironmentVariables['TEMP'] = $scratch
-            $process = [Diagnostics.Process]::Start($start)
-            $process.StandardInput.WriteLine('x')
-            $process.StandardInput.Close()
-            $stdout = $process.StandardOutput.ReadToEndAsync()
-            $stderr = $process.StandardError.ReadToEndAsync()
-            if (-not $process.WaitForExit(30000)) { $process.Kill(); throw 'Launcher did not exit within 30 seconds' }
-            $text = $stdout.Result + $stderr.Result
-            Assert-True ($process.ExitCode -eq $expectedCode) ('Launcher exit code mismatch: ' + $text)
-            Assert-True ($text -match 'launcher smoke test' -and $text -match 'Press any key') ('Launcher did not display result and pause: ' + $text)
-            $process.Dispose()
+            $text = Wait-ForLauncherPrompt $start $expectedCode
+            if ($expectedCode -eq 1) {
+                Assert-True ($text.Contains('没有管理员权限')) 'Missing elevation instructions'
+            } else {
+                Assert-True ($text -match 'launcher smoke test') 'Launcher did not display the result'
+            }
         }
+        # A file in place of TEMP must stop the launcher before PowerShell starts.
+        $start.EnvironmentVariables['TEMP'] = $testBat
+        $text = Wait-ForLauncherPrompt $start 1
+        Assert-True ($text.Contains('无法保存运行记录') -and $text -notmatch 'launcher smoke test') 'Missing TEMP error'
+        Write-Host 'PASS: Chinese output and actual wait for key on success, non-admin, policy and log failures'
         # Export only a dedicated HKCU test key with the real reg.exe; no HKLM changes.
         $testSubKey = 'Software\NcsiFixTest-' + [Guid]::NewGuid().ToString('N')
         $testKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($testSubKey)
