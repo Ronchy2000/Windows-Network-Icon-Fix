@@ -8,7 +8,7 @@ if not defined TEMP set "NCSI_FIX_LOG_DIR=%SystemRoot%\Temp\Windows-Network-Icon
 if not exist "%NCSI_FIX_LOG_DIR%\" mkdir "%NCSI_FIX_LOG_DIR%"
 if not exist "%NCSI_FIX_LOG_DIR%\" goto log_failed
 set "NCSI_FIX_LOG=%NCSI_FIX_LOG_DIR%\diagnostic-%RANDOM%-%RANDOM%.log"
-> "%NCSI_FIX_LOG%" echo Windows Network Icon Fix 2.0.0
+> "%NCSI_FIX_LOG%" echo Windows Network Icon Fix 2.1.0
 if errorlevel 1 goto log_failed
 echo Log: "%NCSI_FIX_LOG%"
 set "NCSI_FIX_POWERSHELL=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -90,7 +90,9 @@ function Test-WebProbe {
     param([string]$Uri, [string]$ExpectedContent)
     try {
         $response = Invoke-WebRequest -Uri $Uri -UseBasicParsing -TimeoutSec 10 -MaximumRedirection 0 -ErrorAction Stop
-        if ($response.StatusCode -eq 200 -and [string]$response.Content -ceq $ExpectedContent) {
+        $content = $response.Content
+        if ($content -is [byte[]]) { $content = [Text.Encoding]::UTF8.GetString($content) }
+        if ($response.StatusCode -eq 200 -and $content -is [string] -and $content -ceq $ExpectedContent) {
             Write-Status ('[OK] 探测返回预期内容: ' + $Uri)
             return $true
         }
@@ -99,6 +101,21 @@ function Test-WebProbe {
         Write-Status ('[WARN] 探测失败 {0}: {1}' -f $Uri, $_.Exception.Message)
     }
     return $false
+}
+
+function Select-WebProbe {
+    param([array]$Candidates, [string]$HostField)
+    foreach ($candidate in $Candidates) {
+        $uri = 'http://{0}/{1}' -f $candidate[$HostField], $candidate.Path
+        if (Test-WebProbe $uri $candidate.Content) { return $candidate }
+    }
+}
+
+function Test-IPv6Route {
+    # Skip slow IPv6-only probes on IPv4-only connections.
+    try {
+        return @(Get-NetRoute -AddressFamily IPv6 -DestinationPrefix '::/0' -ErrorAction Stop).Count -gt 0
+    } catch { return $false }
 }
 
 function Export-NcsiBackup {
@@ -179,7 +196,7 @@ function Set-VerifiedValues {
 function Invoke-NcsiFix {
     $key = $null
     try {
-        Write-Status ('Windows Network Icon Fix 2.0.0; OS={0}; PowerShell={1}' -f
+        Write-Status ('Windows Network Icon Fix 2.1.0; OS={0}; PowerShell={1}' -f
             [Environment]::OSVersion.Version, $PSVersionTable.PSVersion)
         if (-not (Test-IsAdministrator)) {
             throw '当前没有管理员权限。请关闭窗口，右键 BAT，选择“以管理员身份运行”，并允许 UAC 提示。'
@@ -194,7 +211,7 @@ function Invoke-NcsiFix {
                 $policy.Dispose()
             }
             if ($noActiveProbe -eq 1) {
-                Write-Status '[BLOCKED] 组策略 NoActiveProbe=1 禁用了主动探测。请检查组织策略或曾使用的隐私/优化工具；本工具不覆盖此策略。'
+                Write-Status '[BLOCKED] 策略 NoActiveProbe 禁用了主动检测。如曾启用离线图标模式，请先在原文件夹运行“恢复正常联网图标.bat”。否则请检查设备策略。'
                 return 2
             }
         }
@@ -204,20 +221,24 @@ function Invoke-NcsiFix {
         Write-Status ('当前 EnableActiveProbing = ' + $key.GetValue('EnableActiveProbing'))
         Write-Status ('当前探测: http://{0}/{1}' -f $key.GetValue('ActiveWebProbeHost'), $key.GetValue('ActiveWebProbePath'))
 
-        $candidates = @(
-            @{ HostName = 'www.msftncsi.com'; HostV6 = 'ipv6.msftncsi.com'; Path = 'ncsi.txt'; Content = 'Microsoft NCSI' },
-            @{ HostName = 'www.msftconnecttest.com'; HostV6 = 'ipv6.msftconnecttest.com'; Path = 'connecttest.txt'; Content = 'Microsoft Connect Test' }
-        )
-        $selected = $null
-        foreach ($candidate in $candidates) {
-            $uri = 'http://{0}/{1}' -f $candidate.HostName, $candidate.Path
-            if (Test-WebProbe $uri $candidate.Content) {
-                $selected = $candidate
-                break
+        foreach ($name in @('ActiveWebProbeHost', 'ActiveWebProbeHostV6', 'ActiveDnsProbeHost', 'ActiveDnsProbeHostV6')) {
+            if ($key.GetValue($name) -eq 'ncsi-offline.invalid') {
+                Write-Status '[BLOCKED] 检测到离线图标模式。请先在启用时的文件夹运行“恢复正常联网图标.bat”，再重启 Windows。'
+                return 2
             }
         }
-        if ($null -eq $selected) {
-            Write-Status '[BLOCKED] 两个检测地址均未返回预期内容，未修改注册表。请检查 DNS、代理/VPN、防火墙或网页登录认证；重启电脑不会解除这些拦截。'
+
+        $candidates = @(
+            @{ HostName = 'www.msftconnecttest.com'; HostV6 = 'ipv6.msftconnecttest.com'; Path = 'connecttest.txt'; Content = 'Microsoft Connect Test' },
+            @{ HostName = 'www.msftncsi.com'; HostV6 = 'ipv6.msftncsi.com'; Path = 'ncsi.txt'; Content = 'Microsoft NCSI' }
+        )
+        $selected = Select-WebProbe $candidates 'HostName'
+        $selectedV6 = $null
+        if ($null -eq $selected -or (Test-IPv6Route)) {
+            $selectedV6 = Select-WebProbe $candidates 'HostV6'
+        }
+        if ($null -eq $selected -and $null -eq $selectedV6) {
+            Write-Status '[BLOCKED] 检测地址均未返回预期内容，未修改注册表。请检查 DNS、代理/VPN、防火墙或网页登录认证。'
             return 2
         }
 
@@ -226,15 +247,18 @@ function Invoke-NcsiFix {
         Export-NcsiBackup $subKey $backupPath
         Write-Status ('原始配置备份: ' + $backupPath)
         Write-Status ('如需恢复，请在管理员终端执行: reg.exe import "{0}"' -f $backupPath)
-        $values = [ordered]@{
-            ActiveWebProbeContent = $selected.Content
-            ActiveWebProbeContentV6 = $selected.Content
-            ActiveWebProbeHost = $selected.HostName
-            ActiveWebProbeHostV6 = $selected.HostV6
-            ActiveWebProbePath = $selected.Path
-            ActiveWebProbePathV6 = $selected.Path
-            EnableActiveProbing = 1
+        $values = [ordered]@{}
+        if ($null -ne $selected) {
+            $values.ActiveWebProbeContent = $selected.Content
+            $values.ActiveWebProbeHost = $selected.HostName
+            $values.ActiveWebProbePath = $selected.Path
         }
+        if ($null -ne $selectedV6) {
+            $values.ActiveWebProbeContentV6 = $selectedV6.Content
+            $values.ActiveWebProbeHostV6 = $selectedV6.HostV6
+            $values.ActiveWebProbePathV6 = $selectedV6.Path
+        }
+        $values.EnableActiveProbing = 1
         Set-VerifiedValues $key $values
         Write-Status '[OK] 注册表修改并校验成功。请重启计算机，或手动重新连接网络后观察图标。'
         Write-Status '[INFO] 本次探测使用当前用户的网络环境；系统服务的代理/IPv6 路径可能不同，写入成功不代表图标已恢复。'

@@ -52,10 +52,15 @@ function Assert-True($Condition, [string]$Message) {
     if (-not $Condition) { throw ($Message + "`n" + ($script:Messages -join "`n")) }
 }
 function Write-Status([string]$Message) { $script:Messages.Add($Message) }
+function Get-NetConnectionProfile {
+    if ($script:ProfileFailure) { throw 'simulated provider failure' }
+    return $script:Profiles
+}
 function Test-IsAdministrator { return $script:IsAdmin }
 function Open-NcsiKey([string]$SubKey, [bool]$Writable = $false) {
     if ($SubKey -eq $script:InternetPath) { return $script:Internet }
     if ($SubKey -eq $script:PolicyPath) { return $script:Policy }
+    if ($SubKey -eq 'SOFTWARE\Policies\Microsoft\Windows\Network Connections') { return $script:IconPolicy }
     throw 'Unexpected registry path'
 }
 function New-IconKey([string]$SubKey) {
@@ -78,6 +83,9 @@ function Reset-Scenario {
     $script:Policy = [IconKey]::new($script:Faults)
     $script:Policy.Values = @{ NoActiveProbe = 0; UnrelatedPolicy = 42 }
     $script:Policy.Kinds = @{ NoActiveProbe = [Microsoft.Win32.RegistryValueKind]::DWord; UnrelatedPolicy = [Microsoft.Win32.RegistryValueKind]::DWord }
+    $script:Profiles = @([pscustomobject]@{InterfaceAlias = 'Wi-Fi'; IPv4Connectivity = 'LocalNetwork'; IPv6Connectivity = 'NoTraffic'})
+    $script:ProfileFailure = $false
+    $script:IconPolicy = [IconKey]::new($script:Faults)
     $script:Exports = 0
     $script:ExportFails = $false
     $script:IsAdmin = $true
@@ -85,12 +93,16 @@ function Reset-Scenario {
 }
 function Assert-OriginalState {
     Assert-True ($script:Internet.Values.EnableActiveProbing -eq 1) 'Original active probing flag must be restored'
+    Assert-True ($script:Internet.Values.Count -eq 2) 'New probe values must be removed'
     Assert-True ($script:Policy.Values.NoActiveProbe -eq 0) 'Original policy must be restored'
     Assert-True (-not $script:Policy.Values.ContainsKey('DisablePassivePolling')) 'New policy must be removed'
     Assert-True ($script:Internet.Values.ActiveWebProbeHost -eq 'untouched.example' -and $script:Policy.Values.UnrelatedPolicy -eq 42) 'Unrelated configuration must be preserved'
 }
 function Assert-EnabledState {
-    Assert-True ($script:Internet.Values.EnableActiveProbing -eq 0 -and $script:Policy.Values.NoActiveProbe -eq 1 -and $script:Policy.Values.DisablePassivePolling -eq 1) 'All mode values must be set'
+    Assert-True ($script:Internet.Values.EnableActiveProbing -eq 1 -and $script:Policy.Values.DisablePassivePolling -eq 1) 'Active tests must run with passive polling disabled'
+    foreach ($name in @('ActiveWebProbeHost','ActiveWebProbeHostV6','ActiveDnsProbeHost','ActiveDnsProbeHostV6')) {
+        Assert-True ($script:Internet.Values[$name] -ceq 'ncsi-offline.invalid' -and $script:Internet.Kinds[$name] -eq 'String') ('Unexpected probe host for ' + $name)
+    }
 }
 function Assert-NoWrites {
     Assert-True ($script:Faults.Count -eq 0) 'Blocked operation must not change registry values'
@@ -200,7 +212,7 @@ try {
     $directory = Get-IconBackupDirectory $script:BackupRoot
     $jsonPath = Join-Path $directory 'state.json'
     $document = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($jsonPath))
-    $document.Values[1].Value = 'invalid-integer'
+    $document.Values[-1].Value = 'invalid-integer'
     [IO.File]::WriteAllText($jsonPath, (ConvertTo-Json -InputObject $document -Depth 8))
     $script:Faults.Count = 0
     Assert-True ((Invoke-IconMode Restore) -eq 1) 'Invalid value data must fail before any writes'
@@ -231,45 +243,146 @@ try {
     Write-Host 'PASS: incomplete legacy backup stops safely'
 
     Reset-Scenario
+    $script:Policy.Values.NoActiveProbe = 1
+    Assert-True ((Invoke-IconMode Restore) -eq 1) 'No backup must not reset other policies'
+    Assert-True ((Invoke-IconMode Enable) -eq 2) 'Do not override active probe policy'
+    Assert-NoWrites
+    Reset-Scenario
+    $script:IconPolicy.Values.NC_DoNotShowLocalOnlyIcon = 1
+    Assert-True ((Invoke-IconMode Enable) -eq 2) 'Forced online icon policy must block changes'
+    Assert-NoWrites
+    Write-Host 'PASS: missing backups and conflicting policies stop without changes'
+
+    Reset-Scenario
+    $script:Internet.Values.ActiveDnsProbeHostV6 = 'custom.example'
+    $script:Internet.Kinds.ActiveDnsProbeHostV6 = [Microsoft.Win32.RegistryValueKind]::String
+    $script:Faults.FailOn = 6
+    Assert-True ((Invoke-IconMode Enable) -eq 1) 'Late failure must roll back both keys'
+    Assert-True ($script:Internet.Values.ActiveDnsProbeHostV6 -eq 'custom.example' -and $script:Policy.Values.Count -eq 2) 'Late rollback must restore custom DNS and policy'
+    Assert-True ((Invoke-IconMode Enable) -eq 0) 'Retry after rollback must succeed'
+    Assert-EnabledState
+    $script:Faults.Count = 0
+    $script:Faults.FailOn = 0
+    foreach ($family in @('IPv4Connectivity','IPv6Connectivity')) {
+        $vpn = [pscustomobject]@{InterfaceAlias = 'VPN'; IPv4Connectivity = 'Disconnected'; IPv6Connectivity = 'Disconnected'}
+        $vpn.$family = 'Internet'
+        $script:Profiles = @($script:Profiles[0],$vpn)
+        Assert-True ((Invoke-IconMode Enable) -eq 2) 'An online VPN on either stack must prevent offline confirmation'
+        Assert-True (($script:Messages -join ' ') -match 'VPN') 'Report the online interface'
+    }
+    $script:Profiles = @()
+    Assert-True ((Invoke-IconMode Enable) -eq 2) 'No profile cannot confirm success'
+    $script:Profiles = @([pscustomobject]@{IPv4Connectivity='NoTraffic'; IPv6Connectivity='Disconnected'})
+    Assert-True ((Invoke-IconMode Enable) -eq 2) 'No traffic cannot confirm offline mode'
+    $script:ProfileFailure = $true
+    Assert-True ((Invoke-IconMode Enable) -eq 2) 'Unavailable profiles cannot confirm success'
+    Assert-NoWrites
+    $script:IconPolicy.Values.NC_DoNotShowLocalOnlyIcon = 1
+    Assert-True ((Invoke-IconMode Restore) -eq 0) 'Policy conflicts must never prevent restore'
+    Assert-True ($script:Internet.Values.ActiveDnsProbeHostV6 -eq 'custom.example') 'Restore custom host'
+    Write-Host 'PASS: rollback, repeat checks, dual stack, VPN, missing profiles and custom settings'
+
+    Reset-Scenario
+    $directory = New-LegacyBackup $false
+    $old = @(Get-IconSnapshot $script:OldTargets)
+    [IO.File]::WriteAllText((Join-Path $directory 'state.json'), (ConvertTo-Json -InputObject @{Version=2; Values=$old} -Depth 8))
     $script:Internet.Values.EnableActiveProbing = 0
     $script:Policy.Values.NoActiveProbe = 1
     $script:Policy.Values.DisablePassivePolling = 1
     $script:Policy.Kinds.DisablePassivePolling = [Microsoft.Win32.RegistryValueKind]::DWord
-    Assert-True ((Invoke-IconMode Restore) -eq 0) 'No pointer must use documented fallback'
-    Assert-True ($script:Internet.Values.EnableActiveProbing -eq 1) 'Fallback must enable active probing'
-    Assert-True (-not $script:Policy.Values.ContainsKey('NoActiveProbe') -and -not $script:Policy.Values.ContainsKey('DisablePassivePolling')) 'Fallback must remove both mode policies'
-    Write-Host 'PASS: no-backup fallback'
+    Assert-True ((Invoke-IconMode Enable) -eq 1) 'Do not extend a v2 backup with untracked settings'
+    Assert-NoWrites
+    Assert-True ((Invoke-IconMode Restore) -eq 0) 'Restore version 2 snapshot'
+    Assert-OriginalState
+    Write-Host 'PASS: v2 configuration must be restored before switching to the new mode'
+
+    Reset-Scenario
+    Assert-True ((Invoke-IconMode Enable) -eq 0) 'Setup for lost backup'
+    $script:Faults.Count = 0
+    $directory = Get-IconBackupDirectory $script:BackupRoot
+    Remove-Item -LiteralPath (Join-Path $directory 'state.json')
+    Assert-True ((Invoke-IconMode Restore) -eq 1) 'Missing snapshot cannot fall through to partial legacy restore'
+    Remove-Item -LiteralPath (Join-Path $script:BackupRoot 'latest.txt')
+    Assert-True ((Invoke-IconMode Enable) -eq 1) 'Do not save offline hosts as an original backup'
+    Assert-NoWrites
+    Write-Host 'PASS: lost snapshot or new download folder protects existing backup'
 
     if ($env:OS -eq 'Windows_NT') {
         $folder = Join-Path $scratch ('space (&) ! ' + [char]0x6D4B + [char]0x8BD5)
         New-Item -ItemType Directory -Path $folder | Out-Null
+        function Invoke-TestLauncher($testBat, $testSource, $code) {
+            [IO.File]::WriteAllText($testBat, ($testSource -replace '\r?\n', "`r`n"), [Text.UTF8Encoding]::new($false))
+            $start = [Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $env:ComSpec
+            $start.Arguments = '/d /c ""' + $testBat + '""'
+            $start.UseShellExecute = $false
+            $start.RedirectStandardInput = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $start.EnvironmentVariables['TEMP'] = $scratch
+            $process = [Diagnostics.Process]::Start($start)
+            $process.StandardInput.WriteLine('x')
+            $process.StandardInput.Close()
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(30000)) { $process.Kill(); throw 'Mode launcher timed out' }
+            $text = $stdout.Result + $stderr.Result
+            Assert-True ($process.ExitCode -eq $code) ('Mode launcher exit code mismatch: ' + $text)
+            $process.Dispose()
+            return $text
+        }
         foreach ($modeSource in @($source, $restoreSource)) {
             foreach ($code in @(0, 1)) {
                 $testBat = Join-Path $folder ('mode-' + [Guid]::NewGuid().ToString('N') + '.bat')
                 $replacement = "Write-Status 'mode launcher smoke test'; `$global:NcsiFixExitCode = $code"
                 $testSource = $modeSource.Replace('$global:NcsiFixExitCode = Invoke-IconMode -Mode $env:NCSI_ICON_MODE', $replacement)
-                [IO.File]::WriteAllText($testBat, ($testSource -replace '\r?\n', "`r`n"), [Text.UTF8Encoding]::new($false))
-                $start = [Diagnostics.ProcessStartInfo]::new()
-                $start.FileName = $env:ComSpec
-                $start.Arguments = '/d /c ""' + $testBat + '""'
-                $start.UseShellExecute = $false
-                $start.RedirectStandardInput = $true
-                $start.RedirectStandardOutput = $true
-                $start.RedirectStandardError = $true
-                $start.EnvironmentVariables['TEMP'] = $scratch
-                $process = [Diagnostics.Process]::Start($start)
-                $process.StandardInput.WriteLine('x')
-                $process.StandardInput.Close()
-                $stdout = $process.StandardOutput.ReadToEndAsync()
-                $stderr = $process.StandardError.ReadToEndAsync()
-                if (-not $process.WaitForExit(30000)) { $process.Kill(); throw 'Mode launcher timed out' }
-                $text = $stdout.Result + $stderr.Result
-                Assert-True ($process.ExitCode -eq $code) ('Mode launcher exit code mismatch: ' + $text)
+                $text = Invoke-TestLauncher $testBat $testSource $code
                 Assert-True ($text -match 'mode launcher smoke test' -and $text -match 'Press any key') ('Mode launcher output/pause missing: ' + $text)
-                $process.Dispose()
             }
         }
         Write-Host 'PASS: real Windows enable/restore launchers with complex paths'
+
+        # Exercise both entrypoints against a unique HKCU subtree, including reg.exe.
+        $sandbox = 'Software\OfflineIconTest-' + [Guid]::NewGuid().ToString('N')
+        $hive = [Microsoft.Win32.Registry]::CurrentUser
+        $sandboxInternet = $sandbox + '\' + $script:InternetPath
+        $sandboxPolicy = $sandbox + '\' + $script:PolicyPath
+        $key = $hive.CreateSubKey($sandboxInternet)
+        try {
+            $key.SetValue('ActiveWebProbeHost', 'original.example')
+            $key.SetValue('EnableActiveProbing', 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+            $key.Dispose()
+            foreach ($batName in @($enableName, $restoreName)) {
+                $testBat = Join-Path $folder $batName
+                $testSource = [IO.File]::ReadAllText((Join-Path $root $batName), [Text.Encoding]::UTF8)
+                $testSource = $testSource.Replace('RegistryHive]::LocalMachine', 'RegistryHive]::CurrentUser')
+                $testSource = $testSource.Replace('$base.OpenSubKey($SubKey', ('$base.OpenSubKey("' + $sandbox + '\$SubKey"'))
+                $testSource = $testSource.Replace('$base.CreateSubKey($SubKey', ('$base.CreateSubKey("' + $sandbox + '\$SubKey"'))
+                $testSource = $testSource.Replace('HKLM\$SubKey', ('HKCU\' + $sandbox + '\$SubKey'))
+                $testSource = $testSource.Replace('HKEY_LOCAL_MACHINE', 'HKEY_CURRENT_USER')
+                $testSource = $testSource.Replace('if (-not (Test-IsAdministrator))', 'if ($false)')
+                Assert-True ($testSource -notmatch '::LocalMachine|HKLM|HKEY_LOCAL_MACHINE') 'Test must never access machine configuration'
+                $null = Invoke-TestLauncher $testBat $testSource 0
+                $key = $hive.OpenSubKey($sandboxInternet)
+                $policyKey = $hive.OpenSubKey($sandboxPolicy)
+                try {
+                    if ($batName -eq $enableName) {
+                        Assert-True ($key.GetValue('ActiveDnsProbeHostV6') -eq 'ncsi-offline.invalid') 'Actual IPv6 DNS target'
+                        Assert-True ($key.GetValue('ActiveWebProbeHost') -eq 'ncsi-offline.invalid') 'Actual web target'
+                        Assert-True ($key.GetValue('EnableActiveProbing') -eq 1 -and $policyKey.GetValue('DisablePassivePolling') -eq 1) 'Actual probing flags'
+                    } else {
+                        Assert-True ($key.GetValue('ActiveWebProbeHost') -eq 'original.example' -and $key.GetValue('EnableActiveProbing') -eq 0) 'Exact original values'
+                        Assert-True ($key.ValueCount -eq 2 -and $policyKey.ValueCount -eq 0) 'Remove all newly created values'
+                    }
+                } finally {
+                    $key.Dispose()
+                    if ($null -ne $policyKey) { $policyKey.Dispose() }
+                }
+            }
+        } finally {
+            $hive.DeleteSubKeyTree($sandbox, $false)
+        }
+        Write-Host 'PASS: real registry enable, backup and restore in isolated HKCU'
     } else { Write-Host 'SKIP: cmd.exe launchers require Windows' }
 } finally {
     $env:NCSI_FIX_SCRIPT = $oldScript
